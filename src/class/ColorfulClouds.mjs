@@ -1,8 +1,8 @@
-import { Console, fetch, Lodash as _ } from "@nsnanocat/util";
-import Weather from "./Weather.mjs";
+import { Lodash as _, Console, fetch } from "@nsnanocat/util";
+import providerNameToLogo from "../function/providerNameToLogo.mjs";
 import AirQuality from "./AirQuality.mjs";
 import ForecastNextHour from "./ForecastNextHour.mjs";
-import providerNameToLogo from "../function/providerNameToLogo.mjs";
+import Weather from "./Weather.mjs";
 
 export default class ColorfulClouds {
     constructor(parameters, token) {
@@ -315,7 +315,7 @@ export default class ColorfulClouds {
                             forecastNextHour.minutes.length = Math.min(85, forecastNextHour.minutes.length);
                             forecastNextHour.forecastEnd = minuteStemp + 60 * forecastNextHour.minutes.length;
                             forecastNextHour.minutes = ForecastNextHour.Minute(forecastNextHour.minutes, body?.result?.minutely?.description, "mmph");
-                            forecastNextHour.summary = ForecastNextHour.Summary(forecastNextHour.minutes);
+                            forecastNextHour.summary = ForecastNextHour.Summary(forecastNextHour.minutes, this.version);
                             forecastNextHour.condition = ForecastNextHour.Condition(forecastNextHour.summary);
                             break;
                         }
@@ -484,7 +484,7 @@ export default class ColorfulClouds {
                                 forecastDaily.days.push({
                                     forecastStart: timeStamp,
                                     forecastEnd: timeStamp + 24 * 3600, // 24 hours
-                                    ...Weather.ConvertWeatherCodeField(body?.result?.daily?.skycon?.[i]?.value),
+                                    ...Weather.ConvertWeatherCodeField(body?.result?.daily?.skycon?.[i]?.value, this.version),
                                     humidityMax: Math.round(body?.result?.daily?.humidity?.[i]?.max * 100),
                                     humidityMin: Math.round(body?.result?.daily?.humidity?.[i]?.min * 100),
                                     // maxUvIndex: Weather.ConvertDSWRF(body?.result?.daily?.dswrf?.[i]?.max), // ConvertDSWRF 转换不准确
@@ -519,11 +519,11 @@ export default class ColorfulClouds {
                                     daytimeForecast: {
                                         forecastStart: timeStamp + 8 * 3600, // 8 hours
                                         forecastEnd: timeStamp + 8 * 3600 + 12 * 3600, // 8 + 12 hours
-                                        cloudCover: body?.result?.daily?.cloudrate?.[i]?.avg,
+                                        cloudCover: Math.round(body?.result?.daily?.cloudrate?.[i]?.avg * 100),
                                         // cloudCoverHighAltPct: 0, // Not given
                                         // cloudCoverLowAltPct: 0, // Not given
                                         // cloudCoverMidAltPct: 0, // Not given
-                                        ...Weather.ConvertWeatherCodeField(body?.result?.daily?.skycon_08h_20h?.[i]?.value),
+                                        ...Weather.ConvertWeatherCodeField(body?.result?.daily?.skycon_08h_20h?.[i]?.value, this.version),
                                         // humidityMax: Math.round(body?.result?.daily?.humidity?.[i]?.max * 100), // Not given
                                         // humidityMin: Math.round(body?.result?.daily?.humidity?.[i]?.min * 100), // Not given
                                         // Caiyun `avg` is mm/h and cannot replace WeatherKit's accumulated precipitation total.
@@ -535,7 +535,7 @@ export default class ColorfulClouds {
                                         temperatureMin: body?.result?.daily?.temperature_08h_20h?.[i]?.min,
                                         // visibilityMax: body?.result?.daily?.visibility?.[i]?.max * 1000, // Not given
                                         // visibilityMin: body?.result?.daily?.visibility?.[i]?.min * 1000, // Not given
-                                        windDirection: body?.result?.daily?.wind_08h_20h?.[i]?.avg?.direction,
+                                        windDirection: Math.round(body?.result?.daily?.wind_08h_20h?.[i]?.avg?.direction),
                                         // windGustSpeedMax: 0, // Not given
                                         windSpeed: body?.result?.daily?.wind_08h_20h?.[i]?.avg?.speed,
                                         windSpeedMax: body?.result?.daily?.wind_08h_20h?.[i]?.max?.speed,
@@ -543,11 +543,11 @@ export default class ColorfulClouds {
                                     overnightForecast: {
                                         forecastStart: timeStamp + 20 * 3600, // 20 hours
                                         forecastEnd: timeStamp + 20 * 3600 + 12 * 3600, // 20 + 12 hours
-                                        cloudCover: body?.result?.daily?.cloudrate?.[i]?.avg,
+                                        cloudCover: Math.round(body?.result?.daily?.cloudrate?.[i]?.avg * 100),
                                         // cloudCoverHighAltPct: 0, // Not given
                                         // cloudCoverLowAltPct: 0, // Not given
                                         // cloudCoverMidAltPct: 0, // Not given
-                                        ...Weather.ConvertWeatherCodeField(body?.result?.daily?.skycon_20h_32h?.[i]?.value),
+                                        ...Weather.ConvertWeatherCodeField(body?.result?.daily?.skycon_20h_32h?.[i]?.value, this.version),
                                         // humidityMax: Math.round(body?.result?.daily?.humidity?.[i]?.max * 100), // Not given
                                         // humidityMin: Math.round(body?.result?.daily?.humidity?.[i]?.min * 100), // Not given
                                         // Caiyun `avg` is mm/h and cannot replace WeatherKit's accumulated precipitation total.
@@ -559,7 +559,7 @@ export default class ColorfulClouds {
                                         temperatureMin: body?.result?.daily?.temperature_20h_32h?.[i]?.min,
                                         // visibilityMax: body?.result?.daily?.visibility?.[i]?.max * 1000, // Not given
                                         // visibilityMin: body?.result?.daily?.visibility?.[i]?.min * 1000, // Not given
-                                        windDirection: body?.result?.daily?.wind_20h_32h?.[i]?.avg?.direction,
+                                        windDirection: Math.round(body?.result?.daily?.wind_20h_32h?.[i]?.avg?.direction),
                                         // windGustSpeedMax: 0, // Not given
                                         windSpeed: body?.result?.daily?.wind_20h_32h?.[i]?.avg?.speed,
                                         windSpeedMax: body?.result?.daily?.wind_20h_32h?.[i]?.max?.speed,
@@ -771,7 +771,7 @@ export default class ColorfulClouds {
         return {
             metadata: this.#Metadata(realtime.result.server_time, realtime.location),
             cloudCover: Math.round(realtime.result.realtime.cloudrate * 100),
-            ...Weather.ConvertWeatherCodeField(realtime.result.realtime.skycon),
+            ...Weather.ConvertWeatherCodeField(realtime.result.realtime.skycon, this.version),
             humidity: Math.round(realtime.result.realtime.humidity * 100),
             // uvIndex: Weather.ConvertDSWRF(body?.result?.realtime?.dswrf), // ConvertDSWRF 转换不准确
             perceivedPrecipitationIntensity: realtime.result.realtime.precipitation.local.intensity,
@@ -779,7 +779,7 @@ export default class ColorfulClouds {
             temperature: realtime.result.realtime.temperature,
             temperatureApparent: realtime.result.realtime.apparent_temperature,
             visibility: realtime.result.realtime.visibility * 1000,
-            windDirection: realtime.result.realtime.wind.direction,
+            windDirection: Math.round(realtime.result.realtime.wind.direction),
             windSpeed: realtime.result.realtime.wind.speed,
         };
     }
@@ -839,16 +839,16 @@ export default class ColorfulClouds {
         return {
             metadata: this.#Metadata(hourly.result.server_time, hourly.location),
             hours: Array.from({ length: hourly.result.hourly.skycon.length }, (_, i) => ({
-                cloudCover: hourly.result.hourly.cloudrate[i].value,
+                cloudCover: Math.round(hourly.result.hourly.cloudrate[i].value * 100),
                 // cloudCoverHighAltPct: 0, // Not given
                 // cloudCoverLowAltPct: 0, // Not given
                 // cloudCoverMidAltPct: 0, // Not given
-                ...Weather.ConvertWeatherCodeField(hourly.result.hourly.skycon[i].value),
+                ...Weather.ConvertWeatherCodeField(hourly.result.hourly.skycon[i].value, this.version),
                 // daylight: false, // Not given
                 forecastStart: (new Date(hourly.result.hourly.skycon[i].datetime).getTime() / 1000) | 0,
                 humidity: Math.round(hourly.result.hourly.humidity[i].value * 100),
                 // perceivedPrecipitationIntensity: "", // Not given
-                precipitationAmount: hourly.result.hourly.precipitation[i].value,
+                precipitationAmount: Weather.ConvertPrecipitationAmount(hourly.result.hourly.precipitation[i].value, this.version),
                 precipitationChance: hourly.result.hourly.precipitation[i].probability,
                 // precipitationIntensity: 0, // Not given
                 // precipitationType: "", // Not given
@@ -861,7 +861,7 @@ export default class ColorfulClouds {
                 // temperatureDewPoint: 0, // Not given
                 // uvIndex: 0, // Not given
                 visibility: hourly.result.hourly.visibility[i].value * 1000,
-                windDirection: hourly.result.hourly.wind[i].direction,
+                windDirection: Math.round(hourly.result.hourly.wind[i].direction),
                 // windGust: 0, // Not given
                 windSpeed: hourly.result.hourly.wind[i].speed,
             })),
