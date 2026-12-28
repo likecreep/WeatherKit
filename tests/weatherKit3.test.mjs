@@ -236,9 +236,9 @@ test("all dev module templates route weather v2 and v3 to the existing entries",
 function buildWK3(entries) {
     const builder = new Builder(2048);
     const offsets = entries.map(([id, build]) => [id, build(builder)]);
-    builder.startObject(15);
+    WK3.Weather.startWeather(builder);
     for (const [id, offset] of offsets) builder.addFieldOffset(id, offset, 0);
-    builder.finish(builder.endObject());
+    builder.finish(WK3.Weather.endWeather(builder));
     return builder.asUint8Array().slice();
 }
 
@@ -284,6 +284,27 @@ const nextHourReplacement = {
     summary: [{ startTime: 2000000000, endTime: 2000000180, precipitationChance: 80, precipitationIntensity: 1.5, condition: ["RAIN"] }],
     condition: [{ startTime: 2000000000, endTime: 2000000180, forecastToken: "CONSTANT", beginCondition: "RAIN", endCondition: "RAIN", parameters: [] }],
 };
+
+test("WK3 preserves the last registered product when replacing AQ", async t => {
+    mockProvider(t);
+    globalThis.$argument.DataSets = ["airQuality"];
+    const roots = WK3.Schema.tables.Weather;
+    const last = roots.length - 1;
+    const { name, type } = roots[last];
+    const input = buildWK3([
+        [0, buildWK3AirQuality],
+        [last, b => WK3.Codec.encode(type, b, {})],
+    ]);
+    const original = WeatherKit3.decode(new ByteBuffer(input), [name]);
+    assert.ok(Object.hasOwn(original, name));
+    for (const handler of [Response, ResponseDev]) {
+        const output = (await response(input, handler)).body;
+        assert.equal(WK3.Weather.getRootAsWeather(new ByteBuffer(output)).airQuality().index(), 175);
+        assert.deepEqual(WeatherKit3.decode(new ByteBuffer(output), [name]), original);
+        const shift = child(output, last) - child(input, last);
+        assert.deepEqual(output.subarray(shift, shift + input.length), input);
+    }
+});
 
 test("WK3 injects a physically missing nextHour product into slot 5", async t => {
     t.mock.method(ColorfulClouds.prototype, "CurrentAirQuality", async () => structuredClone(replacement));
@@ -359,8 +380,25 @@ test("WK3 returns the original bytes when nothing changed", async t => {
     assert.deepEqual((await response(bytes)).body, bytes);
 });
 
+test("WK3 preserves Apple AQ and writes next-hour rain when the AQ provider throws", async t => {
+    globalThis.$argument.DataSets = ["airQuality", "forecastNextHour"];
+    const aq = t.mock.method(ColorfulClouds.prototype, "CurrentAirQuality", async () => {
+        throw new TypeError("invalid provider response");
+    });
+    t.mock.method(ColorfulClouds.prototype, "Minutely", async () => structuredClone(nextHourReplacement));
+    const input = buildWK3([[0, buildWK3AirQuality]]);
+    for (const handler of [Response, ResponseDev]) {
+        const output = (await response(input, handler)).body;
+        const weather = WK3.Weather.getRootAsWeather(new ByteBuffer(output));
+        assert.equal(weather.airQuality().index(), 60);
+        assert.equal(weather.airQuality().metadata().providerName(), "Synthetic");
+        assert.equal(weather.forecastNextHour().minutesLength(), 3);
+    }
+    assert.equal(aq.mock.callCount(), 2);
+});
+
 test("WK3 skips a failed AQ slot but still merges alerts", async t => {
-    t.mock.method(ColorfulClouds.prototype, "CurrentAirQuality", async () => assert.fail("failed AQ must not be injected"));
+    const aq = t.mock.method(ColorfulClouds.prototype, "CurrentAirQuality", async () => structuredClone(replacement));
     t.mock.method(QWeather.prototype, "WeatherAlertWeb", async () => ({
         metadata: { providerName: "和风天气", temporarilyUnavailable: false },
         detailsUrl: "https://weatherkit.apple.com/api/v1/weatherAlerts?ids=101010100&lang=zh-CN",
@@ -376,6 +414,7 @@ test("WK3 skips a failed AQ slot but still merges alerts", async t => {
     const output = (await response(bytes)).body;
     const weather = WK3.Weather.getRootAsWeather(new ByteBuffer(output));
     // AQ 解码失败，原始 arena 保留 / The failed AQ slot keeps its original arena
+    assert.equal(aq.mock.callCount(), 0);
     assert.equal(weather.airQuality().pollutants(0).pollutantType(), 231);
     assert.equal(weather.airQuality().index(), 60);
     // 预警正常合并 / Alerts merge proceeds

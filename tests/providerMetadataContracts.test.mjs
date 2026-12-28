@@ -26,10 +26,11 @@ globalThis.$httpClient = {
     },
 };
 
-const [{ default: ColorfulClouds }, { default: QWeather }, { default: WeatherKit2 }, { default: providerNameToLogo }, { Console }] = await Promise.all([
+const [{ default: ColorfulClouds }, { default: QWeather }, { default: WeatherKit2 }, { default: parseWeatherKitURL }, { default: providerNameToLogo }, { Console }] = await Promise.all([
     import("../src/class/ColorfulClouds.mjs"),
     import("../src/class/QWeather.mjs"),
     import("../src/class/WeatherKit2.mjs"),
+    import("../src/function/parseWeatherKitURL.mjs"),
     import("../src/function/providerNameToLogo.mjs"),
     import("@nsnanocat/util"),
 ]);
@@ -65,6 +66,40 @@ test("ColorfulClouds maps the API latitude-longitude response order in every wea
     assert.ok(colorfulCloudsRequestUrls.length > 0);
     for (const requestUrl of colorfulCloudsRequestUrls) {
         assert.equal(new URL(requestUrl).searchParams.get("lang"), "zh_CN");
+    }
+});
+
+test("ColorfulClouds uses the selected AQI when the description is absent", async t => {
+    const payload = structuredClone(colorfulRealtime);
+    t.mock.method(globalThis.$httpClient, "get", (_, callback) => callback(null, { status: 200, headers: {} }, JSON.stringify(payload)));
+    const realtime = payload.result.realtime;
+    realtime.air_quality = { aqi: { usa: 0, chn: 60 }, pm25: 30, pm25_iaqi_chn: 60 };
+    const provider = new ColorfulClouds(parameters, "token");
+    const usAirQuality = await provider.CurrentAirQuality(true);
+    const cnAirQuality = await provider.CurrentAirQuality(false);
+    assert.equal(usAirQuality.index, 0);
+    assert.equal(usAirQuality.pollutants[0].amount, 30);
+    assert.equal(usAirQuality.primaryPollutant, "NOT_AVAILABLE");
+    assert.equal(cnAirQuality.index, 60);
+    assert.equal(cnAirQuality.primaryPollutant, "PM2_5");
+
+    // 无可用数据或彩云明确返回空描述时，沿用暂不可用的处理。
+    for (const airQuality of [undefined, {}, { aqi: { chn: 60 } }, { description: { usa: "" }, aqi: { usa: 0 } }]) {
+        realtime.air_quality = airQuality;
+        const result = await new ColorfulClouds(parameters, "token").CurrentAirQuality(true);
+        assert.equal(result.metadata.temporarilyUnavailable, true);
+    }
+});
+
+test("ColorfulClouds keeps pollutant concentrations without a US AQI", async t => {
+    const payload = structuredClone(colorfulRealtime);
+    t.mock.method(globalThis.$httpClient, "get", (_, callback) => callback(null, { status: 200, headers: {} }, JSON.stringify(payload)));
+    for (const aqi of [{ chn: 60 }, undefined]) {
+        payload.result.realtime.air_quality = { description: { usa: "Moderate" }, aqi, pm25: 30, pm25_iaqi_chn: 60 };
+        const airQuality = await new ColorfulClouds(parameters, "token").CurrentAirQuality();
+        assert.equal(airQuality.metadata.temporarilyUnavailable, false);
+        assert.equal(airQuality.pollutants[0].pollutantType, "PM2_5");
+        assert.equal(airQuality.pollutants[0].amount, 30);
     }
 });
 
@@ -129,6 +164,22 @@ test("QWeather serializes provider updateTime as reportedTime in every forecast 
     assert.equal(nextHour.metadata.reportedTime, expectedMinutely);
     assert.equal(roundTrip("forecastHourly", hourly).metadata.reportedTime, expected);
     assert.equal(roundTrip("forecastNextHour", nextHour).metadata.reportedTime, expectedMinutely);
+});
+
+test("QWeather coordinates from a WK3 weather URL survive forecast encoding", async () => {
+    const parsed = parseWeatherKitURL(new URL("https://weatherkit.apple.com/api/v3/weather/zh-Hans/-30.75/119.25?country=CN"));
+    const provider = new QWeather(parsed, "token");
+    const products = [
+        ["CurrentWeatherData", await provider.WeatherNow()],
+        ["DailyForecastData", await provider.Daily(10)],
+        ["HourlyForecastData", await provider.Hourly(24)],
+        ["NextHourForecastData", await provider.Minutely()],
+    ];
+    for (const [type, product] of products) {
+        const { metadata } = roundTripWK3(type, product);
+        assert.equal(metadata.latitude, -30.75, type);
+        assert.equal(metadata.longitude, 119.25, type);
+    }
 });
 
 test("QWeather generates target-version weather fields before WK3 encoding", async () => {
